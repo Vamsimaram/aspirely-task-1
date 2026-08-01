@@ -52,7 +52,17 @@ image installed for each shared package.
 would hide the compiled `dist/` a production image ships, so pointing Compose at the `production`
 stage produces a container that crash-loops on a missing module.
 
-To exercise the production build, build and run it directly instead:
+The production stage is packaged with `pnpm deploy`, which resolves the whole dependency graph and
+writes a self-contained `/deploy` directory — real, flat `node_modules` including the
+`@northwind/shared` workspace dependency. Two approaches that look reasonable and are not:
+
+- **Hand-copying `node_modules` between stages.** A pnpm workspace's `node_modules` is a tree of
+  symlinks into the root `.pnpm` store, so copying package directories individually leaves dangling
+  links.
+- **`pnpm prune --prod`.** It prunes only the workspace _root_, leaving `apps/api/node_modules`
+  empty. The image builds cleanly and then dies at startup with `Cannot find package 'zod'`.
+
+To exercise the production build, build and run it directly:
 
 ```bash
 # Build the production stage (context is the repo root)
@@ -73,6 +83,16 @@ curl http://localhost:3010/readyz
 ```
 
 Start the database first with `make up` so the `northwind_net` network exists.
+
+For the web image, the API URL must be supplied as a **build argument**, not an environment
+variable — Vite inlines `VITE_*` values into the bundle at build time and the browser never reads
+them at runtime:
+
+```bash
+docker build -f infra/docker/web.Dockerfile --target production \
+  --build-arg VITE_API_URL=https://api.example.com \
+  -t northwind/web:prod .
+```
 
 ## db/init/
 

@@ -42,6 +42,13 @@ CMD ["pnpm", "--filter", "@northwind/web", "dev"]
 # -----------------------------------------------------------------------------
 FROM deps AS build
 
+# Vite inlines VITE_* variables into the bundle at BUILD time — the browser
+# never reads them at runtime. So the API URL has to be supplied here, not as
+# a container environment variable, or the production bundle silently ships
+# pointing at http://localhost:3000.
+ARG VITE_API_URL=http://localhost:3000
+ENV VITE_API_URL=${VITE_API_URL}
+
 COPY . .
 RUN pnpm --filter @northwind/shared build \
     && pnpm --filter @northwind/web build

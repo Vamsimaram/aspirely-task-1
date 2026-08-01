@@ -5,6 +5,10 @@
   "description": "Northwind Platform API — Fastify + TypeScript",
   "type": "module",
   "main": "dist/index.js",
+  "//files": "Limits what `pnpm deploy` copies into the production image: compiled output only, no src or tests.",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsx watch src/index.ts",

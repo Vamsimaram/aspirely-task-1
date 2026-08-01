@@ -62,27 +62,37 @@ CMD ["pnpm", "--filter", "@northwind/api", "dev"]
 FROM deps AS build
 
 COPY . .
+
+# Compile, then package the API into a SELF-CONTAINED directory at /deploy.
+#
+# `pnpm deploy` is the right tool here and hand-copying node_modules is not.
+# A pnpm workspace's node_modules is a tree of symlinks into the root
+# .pnpm store, so copying individual package directories across build stages
+# yields dangling links. `pnpm prune --prod` is also wrong: it only prunes the
+# workspace ROOT, leaving apps/api/node_modules empty, which produces an image
+# that builds cleanly and then dies at startup with
+# "Cannot find package 'zod'".
+#
+# `deploy` resolves the whole graph and writes real, flat node_modules —
+# including the @northwind/shared workspace dependency — so the output is a
+# directory that runs anywhere with no further resolution.
 RUN pnpm --filter @northwind/shared build \
     && pnpm --filter @northwind/api build \
-    && pnpm prune --prod
+    && pnpm deploy --filter=@northwind/api --prod /deploy
 
 # -----------------------------------------------------------------------------
 FROM base AS production
 
 ENV NODE_ENV=production
 
-COPY --from=build /workspace/node_modules ./node_modules
-COPY --from=build /workspace/package.json ./package.json
-COPY --from=build /workspace/packages/shared/dist ./packages/shared/dist
-COPY --from=build /workspace/packages/shared/package.json ./packages/shared/package.json
-COPY --from=build /workspace/packages/shared/node_modules ./packages/shared/node_modules
-COPY --from=build /workspace/apps/api/dist ./apps/api/dist
-COPY --from=build /workspace/apps/api/package.json ./apps/api/package.json
-COPY --from=build /workspace/apps/api/node_modules ./apps/api/node_modules
+WORKDIR /app
+
+# One directory, already self-contained: dist/, package.json, node_modules/.
+COPY --from=build --chown=node:node /deploy ./
 
 # Never run application code as root.
 USER node
 
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "apps/api/dist/index.js"]
+CMD ["node", "dist/index.js"]
