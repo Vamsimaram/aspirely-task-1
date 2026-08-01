@@ -1,0 +1,5 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "_comment": "Re-exported base config so packages can extend '@northwind/config/tsconfig' by name instead of by relative path.",
+  "extends": "../../tsconfig.base.json"
+}

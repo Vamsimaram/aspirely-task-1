@@ -1,0 +1,31 @@
+# Keep the Docker build context small and reproducible.
+# Anything listed here is never sent to the Docker daemon.
+
+node_modules
+**/node_modules
+
+dist
+**/dist
+build
+**/build
+coverage
+**/coverage
+
+.turbo
+**/.turbo
+*.tsbuildinfo
+
+.git
+.github
+.gitignore
+
+# Never bake a real .env into an image — values are injected at runtime
+# by docker-compose via env_file / environment.
+.env
+.env.local
+.env.*.local
+
+*.log
+.DS_Store
+README.md
+STRUCTURE.md

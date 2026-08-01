@@ -1,0 +1,29 @@
+{
+  "name": "@northwind/config",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared ESLint, TypeScript, and Prettier configuration for every workspace package",
+  "type": "module",
+  "exports": {
+    "./eslint": "./eslint.config.js",
+    "./eslint-browser": "./eslint.browser.js",
+    "./tsconfig": "./tsconfig.json"
+  },
+  "files": [
+    "eslint.config.js",
+    "eslint.browser.js",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "lint": "echo \"@northwind/config: nothing to lint (config-only package)\"",
+    "typecheck": "echo \"@northwind/config: nothing to typecheck (config-only package)\"",
+    "test": "echo \"@northwind/config: no tests (config-only package)\"",
+    "clean": "echo \"@northwind/config: nothing to clean\""
+  },
+  "dependencies": {
+    "@eslint/js": "^9.12.0",
+    "eslint": "^9.12.0",
+    "globals": "^15.11.0",
+    "typescript-eslint": "^8.8.1"
+  }
+}

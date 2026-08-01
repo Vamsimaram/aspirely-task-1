@@ -1,0 +1,181 @@
+# Northwind Platform — local development stack.
+#
+# Usage:
+#   cp .env.example .env    # once, then edit if you need non-default values
+#   make dev                # or: docker compose up --build
+#
+# Every value below is sourced from `.env` at the repo root. The `${VAR:-default}`
+# syntax means "use VAR from .env, fall back to this default if unset" — so the
+# stack still boots on a fresh clone even before you customise anything.
+name: ${COMPOSE_PROJECT_NAME:-northwind}
+
+services:
+  # ---------------------------------------------------------------------------
+  # app — the Northwind API (Fastify + TypeScript).
+  # This is the primary application service the rest of the platform talks to.
+  # ---------------------------------------------------------------------------
+  app:
+    build:
+      # Build context is the repo ROOT, not apps/api. A pnpm workspace install
+      # needs the root lockfile + workspace manifest, so the whole monorepo must
+      # be visible to the build. .dockerignore keeps the context small.
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+      # Always the development stage: this file describes the LOCAL dev stack,
+      # and its bind mounts would hide the compiled dist/ a production image
+      # ships. To smoke-test the production image, build and run it directly —
+      # see infra/README.md > Testing the production image.
+      target: development
+    image: ${COMPOSE_PROJECT_NAME:-northwind}/app:local
+    container_name: ${COMPOSE_PROJECT_NAME:-northwind}-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Inside the compose network the database is reachable by its SERVICE
+      # NAME (`db`) on its internal port, not via localhost:5433. Overriding
+      # just these two parts is what lets one .env serve both run modes: the
+      # API derives DATABASE_URL from the POSTGRES_* parts, so it picks up
+      # your real credentials from .env while the location is corrected here.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      # Bind on all interfaces so the published port reaches the process.
+      APP_HOST: 0.0.0.0
+      # Pin the IN-CONTAINER port. APP_PORT from .env selects the HOST port
+      # only; without this pin, setting APP_PORT=3001 would make the API listen
+      # on 3001 inside the container while compose still published 3001->3000,
+      # leaving it unreachable and permanently unhealthy. Same pattern as
+      # POSTGRES_PORT above.
+      APP_PORT: 3000
+    ports:
+      # host:container — change APP_PORT in .env if 3000 is taken on your host.
+      - '${APP_PORT:-3000}:3000'
+    volumes:
+      # Bind-mount source for hot reload. Named volumes are layered on top of
+      # the bind mount so container-built node_modules (correct native binaries
+      # for linux/arm64 or amd64) are never clobbered by the host's node_modules.
+      - ./apps/api:/workspace/apps/api
+      - ./packages:/workspace/packages
+      - api_root_node_modules:/workspace/node_modules
+      - api_node_modules:/workspace/apps/api/node_modules
+      # The ./packages bind mount above also hides the node_modules the image
+      # installed for each shared package. Without these, the container would
+      # use whatever the HOST happens to have there — or nothing at all on a
+      # clone where `make setup` was never run.
+      - api_shared_node_modules:/workspace/packages/shared/node_modules
+      - api_config_node_modules:/workspace/packages/config/node_modules
+    networks:
+      - northwind
+    depends_on:
+      db:
+        # Wait for the DB to answer pg_isready, not merely to have started.
+        # Without this the API races the database on a cold `docker compose up`.
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # db — PostgreSQL 16. Data survives `docker compose down` via a named volume;
+  # use `make db-reset` (docker compose down -v) to wipe it deliberately.
+  # ---------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: ${COMPOSE_PROJECT_NAME:-northwind}-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-northwind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-northwind_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-northwind_dev}
+      # Keeps the PGDATA directory in a fixed subpath, which avoids "directory
+      # not empty" errors when a volume is reused across image upgrades.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      # Exposed on the host so you can attach psql / TablePlus / DataGrip.
+      # Defaults to 5433 to avoid colliding with a native Postgres on 5432.
+      - '${POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      # Anything in infra/db/init runs ONCE, on first boot of an empty volume.
+      # Read-only so a container can never mutate our committed seed scripts.
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - northwind
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-northwind} -d ${POSTGRES_DB:-northwind_dev}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # web — Vite dev server for the React frontend.
+  # Not required by the sprint's acceptance criteria, but it proves the
+  # monorepo wiring (shared package consumed by two apps) actually works.
+  # Start it with:  docker compose --profile web up
+  # ---------------------------------------------------------------------------
+  web:
+    profiles: ['web']
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      target: development
+    image: ${COMPOSE_PROJECT_NAME:-northwind}/web:local
+    container_name: ${COMPOSE_PROJECT_NAME:-northwind}-web
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # The browser resolves this URL, so it must be a HOST address (localhost),
+      # never the compose service name — the browser is outside the network.
+      VITE_API_URL: http://localhost:${APP_PORT:-3000}
+    ports:
+      - '${WEB_PORT:-5173}:5173'
+    volumes:
+      - ./apps/web:/workspace/apps/web
+      - ./packages:/workspace/packages
+      - web_root_node_modules:/workspace/node_modules
+      - web_node_modules:/workspace/apps/web/node_modules
+      # Same reasoning as the app service — see the note there.
+      - web_shared_node_modules:/workspace/packages/shared/node_modules
+      - web_config_node_modules:/workspace/packages/config/node_modules
+    networks:
+      - northwind
+    depends_on:
+      app:
+        condition: service_started
+
+# -----------------------------------------------------------------------------
+# Named volumes — managed by Docker, persist across container restarts and
+# rebuilds. Inspect with `docker volume ls`, remove with `docker compose down -v`.
+# -----------------------------------------------------------------------------
+volumes:
+  db_data:
+    name: ${COMPOSE_PROJECT_NAME:-northwind}_db_data
+  api_node_modules:
+  api_root_node_modules:
+  api_shared_node_modules:
+  api_config_node_modules:
+  web_node_modules:
+  web_root_node_modules:
+  web_shared_node_modules:
+  web_config_node_modules:
+
+# -----------------------------------------------------------------------------
+# Shared bridge network — every service joins it and can reach the others by
+# service name (`db`, `app`, `web`) on their internal ports.
+# -----------------------------------------------------------------------------
+networks:
+  northwind:
+    name: ${COMPOSE_PROJECT_NAME:-northwind}_net
+    driver: bridge
