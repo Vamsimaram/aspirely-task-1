@@ -19,10 +19,15 @@ coverage/
 *.lcov
 
 # Environment files — NEVER commit real secrets.
-# .env.example IS committed and is the documented template.
+#
+# `.env.example` is the ONLY env file that is committed; it is the documented
+# template. Everything else matching .env* is ignored, deliberately including
+# backups an editor or tool leaves behind — `sed -i.bak` writes `.env.bak`,
+# vim writes `.env~`, a merge conflict leaves `.env.orig`. Those contain a
+# filled-in .env verbatim, so ignoring only `.env` would let a real secret be
+# committed by accident.
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 
 # Logs
@@ -33,6 +38,9 @@ yarn-debug.log*
 logs/
 
 # Editor / OS noise
+*~
+*.orig
+*.rej
 .DS_Store
 Thumbs.db
 .idea/
